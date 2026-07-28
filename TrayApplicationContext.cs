@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Drawing;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -7,6 +8,11 @@ namespace ScreenBright;
 internal sealed class TrayApplicationContext : ApplicationContext
 {
     private const int ContrastFloorHoldMs = 200;
+    private const int MonitorWatchdogIntervalMs = 10_000;
+    private const int CameraLevelDiffThreshold = 2;
+    private const int CameraPendingToleranceBand = 1;
+    private const long CameraHoldDurationMs = 3000;
+    private const int CameraTransitionIntervalMs = 60;
     private static readonly int[] ContrastCeilingChoices = { 50, 60, 70, 80, 90, 100 };
 
     private readonly NotifyIcon _trayIcon;
@@ -14,6 +20,15 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly SemaphoreSlim _brightnessLock = new(1, 1);
     private readonly SemaphoreSlim _contrastLock = new(1, 1);
     private AcceleratingHotkeyManager? _hotkeyManager;
+
+    private readonly CameraBrightnessSensor _cameraSensor = new();
+    private readonly System.Windows.Forms.Timer _monitorWatchdogTimer;
+    private readonly System.Windows.Forms.Timer _cameraTransitionTimer;
+    private ToolStripMenuItem? _autoBrightnessMenuItem;
+    private bool _autoBrightnessEnabled;
+    private int? _cameraPendingLevel;
+    private long _cameraPendingSinceMs;
+    private int? _cameraTransitionTarget;
 
     private List<DdcMonitorController.MonitorHandle> _monitors;
     private List<BrightnessOsd> _osdWindows = new();
@@ -36,20 +51,39 @@ internal sealed class TrayApplicationContext : ApplicationContext
         RecreateOsdWindows();
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
 
+        _cameraSensor.BrightnessSampled += OnCameraBrightnessSampled;
+        _cameraSensor.CameraUnavailable += OnCameraUnavailable;
+
+        _autoBrightnessMenuItem = new ToolStripMenuItem("카메라 자동 밝기 조절", null, (_, _) => ToggleAutoBrightness())
+        {
+            CheckOnClick = false
+        };
+
         var menu = new ContextMenuStrip();
         menu.Items.Add("화면 켜기 (절전 해제)", null, (_, _) => WakeMonitors());
         menu.Items.Add("모니터 다시 검색", null, (_, _) => RefreshMonitors());
+        menu.Items.Add(_autoBrightnessMenuItem);
         menu.Items.Add(BuildContrastCeilingMenu());
+        menu.Items.Add(new ToolStripSeparator());
+        var versionItem = menu.Items.Add($"ScreenBright v{BuildInfo.Version} ({BuildInfo.BuildTime} 빌드)");
+        versionItem.Enabled = false;
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("종료", null, (_, _) => ExitThread());
 
         _trayIcon = new NotifyIcon
         {
-            Icon = System.Drawing.SystemIcons.Application,
+            Icon = LoadTrayIcon(),
             Visible = true,
-            Text = "ScreenBright (F3 어둡게 / F4 밝게)",
+            Text = $"ScreenBright v{BuildInfo.Version} (F3 어둡게 / F4 밝게)",
             ContextMenuStrip = menu
         };
+
+        _monitorWatchdogTimer = new System.Windows.Forms.Timer { Interval = MonitorWatchdogIntervalMs };
+        _monitorWatchdogTimer.Tick += (_, _) => CheckMonitorHealth();
+        _monitorWatchdogTimer.Start();
+
+        _cameraTransitionTimer = new System.Windows.Forms.Timer { Interval = CameraTransitionIntervalMs };
+        _cameraTransitionTimer.Tick += (_, _) => StepCameraTransition();
 
         try
         {
@@ -87,6 +121,194 @@ internal sealed class TrayApplicationContext : ApplicationContext
         }
 
         return ceilingMenu;
+    }
+
+    private static Icon LoadTrayIcon()
+    {
+        try
+        {
+            return Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application;
+        }
+        catch
+        {
+            return SystemIcons.Application;
+        }
+    }
+
+    private void ToggleAutoBrightness()
+    {
+        if (_autoBrightnessEnabled)
+        {
+            DisableAutoBrightness();
+        }
+        else
+        {
+            _autoBrightnessEnabled = true;
+            if (_autoBrightnessMenuItem is not null)
+                _autoBrightnessMenuItem.Checked = true;
+
+            _cameraSensor.Start();
+            _trayIcon.ShowBalloonTip(2000, "ScreenBright", "카메라 자동 밝기 조절을 켰습니다.", ToolTipIcon.Info);
+        }
+    }
+
+    private void DisableAutoBrightness(bool showNotice = true)
+    {
+        if (!_autoBrightnessEnabled)
+            return;
+
+        _autoBrightnessEnabled = false;
+        if (_autoBrightnessMenuItem is not null)
+            _autoBrightnessMenuItem.Checked = false;
+
+        _cameraSensor.Stop();
+        StopCameraTransition();
+        _cameraPendingLevel = null;
+
+        if (showNotice)
+            _trayIcon.ShowBalloonTip(2000, "ScreenBright", "카메라 자동 밝기 조절을 껐습니다.", ToolTipIcon.Info);
+    }
+
+    // Combines brightness (0..MaxLevel) and contrast (0..MaxLevel) into one continuous scale,
+    // the same way a user's manual F3/F4 presses move through the two in sequence: MaxLevel..2*MaxLevel
+    // is plain brightness, and below that is contrast taking over as brightness bottoms out at 0.
+    private int GetCombinedLevel()
+    {
+        if (_contrastActive)
+            return _contrastLevel;
+
+        return BrightnessOsd.MaxLevel + _brightnessLevel;
+    }
+
+    private void ApplyCombinedLevel(int combinedLevel)
+    {
+        if (combinedLevel >= BrightnessOsd.MaxLevel)
+        {
+            _contrastActive = false;
+            _brightnessLevel = combinedLevel - BrightnessOsd.MaxLevel;
+            _contrastLevel = BrightnessOsd.MaxLevel;
+        }
+        else
+        {
+            _contrastActive = true;
+            _brightnessLevel = 0;
+            _contrastLevel = Math.Clamp(combinedLevel, 1, BrightnessOsd.MaxLevel - 1);
+        }
+
+        // Applied directly to hardware, like manual control, but without popping up the OSD sliders.
+        ApplyBrightnessToHardware();
+        ApplyContrastToHardware();
+    }
+
+    private void OnCameraBrightnessSampled(double normalizedBrightness)
+    {
+        if (!_autoBrightnessEnabled)
+            return;
+
+        int candidateLevel = Math.Clamp((int)Math.Round(normalizedBrightness * (2 * BrightnessOsd.MaxLevel - 1)) + 1, 1, 2 * BrightnessOsd.MaxLevel);
+
+        // Compare against where we're already headed (if a transition is in flight), not the
+        // momentarily-moving current level, so a step in progress doesn't get judged "close enough"
+        // and cancelled early while it's still smoothly animating toward its target.
+        int baselineLevel = _cameraTransitionTarget ?? GetCombinedLevel();
+        long nowMs = Environment.TickCount64;
+
+        if (Math.Abs(candidateLevel - baselineLevel) < CameraLevelDiffThreshold)
+        {
+            _cameraPendingLevel = null;
+            return;
+        }
+
+        if (_cameraPendingLevel is null || Math.Abs(candidateLevel - _cameraPendingLevel.Value) > CameraPendingToleranceBand)
+        {
+            _cameraPendingLevel = candidateLevel;
+            _cameraPendingSinceMs = nowMs;
+            return;
+        }
+
+        if (nowMs - _cameraPendingSinceMs < CameraHoldDurationMs)
+            return;
+
+        StartCameraTransition(candidateLevel);
+        _cameraPendingLevel = null;
+    }
+
+    private void StartCameraTransition(int targetLevel)
+    {
+        _cameraTransitionTarget = targetLevel;
+        _cameraTransitionTimer.Start();
+    }
+
+    private void StepCameraTransition()
+    {
+        if (_cameraTransitionTarget is not int target)
+        {
+            _cameraTransitionTimer.Stop();
+            return;
+        }
+
+        int current = GetCombinedLevel();
+
+        if (current == target)
+        {
+            _cameraTransitionTimer.Stop();
+            _cameraTransitionTarget = null;
+            return;
+        }
+
+        int step = Math.Sign(target - current);
+        ApplyCombinedLevel(current + step);
+    }
+
+    private void StopCameraTransition()
+    {
+        _cameraTransitionTimer.Stop();
+        _cameraTransitionTarget = null;
+    }
+
+    private void OnCameraUnavailable()
+    {
+        if (!_autoBrightnessEnabled)
+            return;
+
+        DisableAutoBrightness(showNotice: false);
+        _trayIcon.ShowBalloonTip(4000, "ScreenBright", "카메라를 찾을 수 없어 자동 밝기 조절을 껐습니다.", ToolTipIcon.Warning);
+    }
+
+    private void CheckMonitorHealth()
+    {
+        bool needsRescan = _monitors.Count == 0 || !AnyMonitorResponding();
+
+        if (needsRescan)
+            RefreshMonitorsQuiet();
+    }
+
+    private bool AnyMonitorResponding()
+    {
+        foreach (var monitor in _monitors)
+        {
+            if (_controller.TryGetBrightness(monitor.Handle, out _, out _, out _))
+                return true;
+        }
+
+        return false;
+    }
+
+    private void RefreshMonitorsQuiet()
+    {
+        int previousCount = _monitors.Count;
+
+        _controller.ReleaseMonitors(_monitors);
+        _monitors = _controller.GetPhysicalMonitors();
+
+        if (_monitors.Count == 0)
+            return; // still nothing to find; stay quiet and let the watchdog try again next tick
+
+        _brightnessLevel = ReadInitialLevel(_monitors);
+        _contrastActive = false;
+
+        if (previousCount == 0)
+            _trayIcon.ShowBalloonTip(2000, "ScreenBright", $"모니터 {_monitors.Count}개를 다시 찾았습니다.", ToolTipIcon.Info);
     }
 
     private void OnDisplaySettingsChanged(object? sender, EventArgs e) => RecreateOsdWindows();
@@ -132,6 +354,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     private void HandleDecrease(int step)
     {
+        if (_autoBrightnessEnabled)
+            DisableAutoBrightness();
+
         if (_contrastActive)
         {
             AdjustContrast(-step);
@@ -149,6 +374,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     private void HandleIncrease(int step)
     {
+        if (_autoBrightnessEnabled)
+            DisableAutoBrightness();
+
         if (_monitorsAsleep)
             WakeMonitors();
 
@@ -366,6 +594,11 @@ internal sealed class TrayApplicationContext : ApplicationContext
     protected override void ExitThreadCore()
     {
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+        _monitorWatchdogTimer.Stop();
+        _monitorWatchdogTimer.Dispose();
+        _cameraTransitionTimer.Stop();
+        _cameraTransitionTimer.Dispose();
+        _cameraSensor.Dispose();
         _trayIcon.Visible = false;
         _trayIcon.Dispose();
         _controller.ReleaseMonitors(_monitors);

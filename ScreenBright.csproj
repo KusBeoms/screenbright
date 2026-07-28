@@ -10,6 +10,34 @@
     <RootNamespace>ScreenBright</RootNamespace>
     <ApplicationHighDpiMode>SystemAware</ApplicationHighDpiMode>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <Version>1.1.2</Version>
+    <ApplicationIcon>icon.ico</ApplicationIcon>
   </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="OpenCvSharp4.Windows" Version="4.10.0.20241108" />
+  </ItemGroup>
+
+  <!-- Stamps the real wall-clock build time into a generated source file. Deterministic builds
+       replace the PE header timestamp with a content hash, so reading assembly metadata isn't
+       reliable for this; embedding it as a string constant at build time is. -->
+  <Target Name="GenerateBuildInfo" BeforeTargets="BeforeBuild">
+    <PropertyGroup>
+      <BuildInfoFile>$(IntermediateOutputPath)BuildInfo.g.cs</BuildInfoFile>
+      <BuildTimeStamp>$([System.DateTime]::Now.ToString("yyMMddHHmm"))</BuildTimeStamp>
+    </PropertyGroup>
+    <ItemGroup>
+      <BuildInfoLines Include="namespace ScreenBright%3B" />
+      <BuildInfoLines Include="internal static class BuildInfo" />
+      <BuildInfoLines Include="{" />
+      <BuildInfoLines Include="    public const string Version = &quot;$(Version)&quot;%3B" />
+      <BuildInfoLines Include="    public const string BuildTime = &quot;$(BuildTimeStamp)&quot;%3B" />
+      <BuildInfoLines Include="}" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(BuildInfoFile)" Lines="@(BuildInfoLines)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <Compile Include="$(BuildInfoFile)" />
+    </ItemGroup>
+  </Target>
 
 </Project>
