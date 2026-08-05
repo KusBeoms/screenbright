@@ -9,6 +9,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
 {
     private const int ContrastFloorHoldMs = 200;
     private const int MonitorWatchdogIntervalMs = 10_000;
+    private const int StartupRetryIntervalMs = 1500;
+    private const int StartupRetryMaxAttempts = 5;
     private const int CameraLevelDiffThreshold = 2;
     private const int CameraPendingToleranceBand = 1;
     private const long CameraHoldDurationMs = 3000;
@@ -24,6 +26,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly CameraBrightnessSensor _cameraSensor = new();
     private readonly System.Windows.Forms.Timer _monitorWatchdogTimer;
     private readonly System.Windows.Forms.Timer _cameraTransitionTimer;
+    private System.Windows.Forms.Timer? _startupRetryTimer;
+    private int _startupRetryAttempts;
     private ToolStripMenuItem? _autoBrightnessMenuItem;
     private bool _autoBrightnessEnabled;
     private int? _cameraPendingLevel;
@@ -50,6 +54,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _brightnessLevel = ReadInitialLevel(_monitors);
         RecreateOsdWindows();
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+        SystemEvents.PowerModeChanged += OnPowerModeChanged;
 
         _cameraSensor.BrightnessSampled += OnCameraBrightnessSampled;
         _cameraSensor.CameraUnavailable += OnCameraUnavailable;
@@ -100,8 +105,42 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
         if (_monitors.Count == 0)
         {
-            _trayIcon.ShowBalloonTip(4000, "ScreenBright", "DDC/CI를 지원하는 모니터를 찾지 못했습니다. 외부 모니터의 OSD 메뉴에서 DDC/CI 옵션이 켜져 있는지 확인하세요.", ToolTipIcon.Warning);
+            StartStartupRetry();
         }
+    }
+
+    // Right after boot/login, external monitors can take a moment to respond over DDC/CI,
+    // so retry a few times at a short interval before falling back to the slower watchdog cadence.
+    private void StartStartupRetry()
+    {
+        _startupRetryAttempts = 0;
+        _startupRetryTimer = new System.Windows.Forms.Timer { Interval = StartupRetryIntervalMs };
+        _startupRetryTimer.Tick += (_, _) => StepStartupRetry();
+        _startupRetryTimer.Start();
+    }
+
+    private void StepStartupRetry()
+    {
+        _startupRetryAttempts++;
+        RefreshMonitorsQuiet();
+
+        if (_monitors.Count > 0 || _startupRetryAttempts >= StartupRetryMaxAttempts)
+        {
+            _startupRetryTimer?.Stop();
+            _startupRetryTimer?.Dispose();
+            _startupRetryTimer = null;
+
+            if (_monitors.Count == 0)
+            {
+                _trayIcon.ShowBalloonTip(4000, "ScreenBright", "DDC/CI를 지원하는 모니터를 찾지 못했습니다. 외부 모니터의 OSD 메뉴에서 DDC/CI 옵션이 켜져 있는지 확인하세요.", ToolTipIcon.Warning);
+            }
+        }
+    }
+
+    private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode == PowerModes.Resume)
+            RefreshMonitorsQuiet();
     }
 
     private ToolStripMenuItem BuildContrastCeilingMenu()
@@ -594,8 +633,11 @@ internal sealed class TrayApplicationContext : ApplicationContext
     protected override void ExitThreadCore()
     {
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+        SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         _monitorWatchdogTimer.Stop();
         _monitorWatchdogTimer.Dispose();
+        _startupRetryTimer?.Stop();
+        _startupRetryTimer?.Dispose();
         _cameraTransitionTimer.Stop();
         _cameraTransitionTimer.Dispose();
         _cameraSensor.Dispose();
