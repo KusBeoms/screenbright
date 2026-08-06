@@ -10,7 +10,7 @@
     <RootNamespace>ScreenBright</RootNamespace>
     <ApplicationHighDpiMode>SystemAware</ApplicationHighDpiMode>
     <InvariantGlobalization>true</InvariantGlobalization>
-    <Version>1.1.4</Version>
+    <Version>1.1.5</Version>
     <ApplicationIcon>icon.ico</ApplicationIcon>
   </PropertyGroup>
 

@@ -11,6 +11,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private const int MonitorWatchdogIntervalMs = 10_000;
     private const int StartupRetryIntervalMs = 1500;
     private const int StartupRetryMaxAttempts = 5;
+    private const long BrightnessKeyIdleRescanMs = 10_000;
     private const int CameraLevelDiffThreshold = 2;
     private const int CameraPendingToleranceBand = 1;
     private const long CameraHoldDurationMs = 3000;
@@ -47,6 +48,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private Stopwatch? _contrastFloorStopwatch;
     private bool _standbyTriggered;
     private bool _monitorsAsleep;
+    private long _lastBrightnessKeyMs;
 
     public TrayApplicationContext()
     {
@@ -391,8 +393,23 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _standbyTriggered = false;
     }
 
+    // If it's been a while since the last brightness key press, the monitor may have been
+    // powered off and back on in the meantime (DDC/CI gives no interrupt for that), so
+    // rescan before acting on the new press instead of waiting for the watchdog to catch up.
+    private void RescanIfBrightnessKeyIdle()
+    {
+        long nowMs = Environment.TickCount64;
+
+        if (nowMs - _lastBrightnessKeyMs >= BrightnessKeyIdleRescanMs)
+            RefreshMonitorsQuiet();
+
+        _lastBrightnessKeyMs = nowMs;
+    }
+
     private void HandleDecrease(int step)
     {
+        RescanIfBrightnessKeyIdle();
+
         if (_autoBrightnessEnabled)
             DisableAutoBrightness();
 
@@ -413,6 +430,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     private void HandleIncrease(int step)
     {
+        RescanIfBrightnessKeyIdle();
+
         if (_autoBrightnessEnabled)
             DisableAutoBrightness();
 
