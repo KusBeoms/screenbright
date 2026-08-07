@@ -451,7 +451,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         _contrastActive = true;
         _contrastLevel = BrightnessOsd.MaxLevel;
+        _brightnessLevel = 0;
         UpdateOsds();
+        ApplyBrightnessToHardware();
         ApplyContrastToHardware();
     }
 
@@ -482,7 +484,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 _contrastFloorStopwatch = null;
                 _standbyTriggered = false;
                 _contrastLevel = 1;
+                _brightnessLevel = 0;
                 UpdateOsds();
+                ApplyBrightnessToHardware();
                 ApplyContrastToHardware();
                 return;
             }
@@ -490,7 +494,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
             _contrastFloorStopwatch = null;
             _standbyTriggered = false;
             _contrastLevel = flooredLevel;
+            _brightnessLevel = 0;
             UpdateOsds();
+            ApplyBrightnessToHardware();
             ApplyContrastToHardware();
             return;
         }
@@ -499,7 +505,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _standbyTriggered = false;
 
         _contrastLevel = Math.Clamp(_contrastLevel + delta, 0, BrightnessOsd.MaxLevel);
+        _brightnessLevel = 0;
         UpdateOsds();
+        ApplyBrightnessToHardware();
         ApplyContrastToHardware();
 
         if (_contrastLevel >= BrightnessOsd.MaxLevel)
@@ -511,8 +519,10 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private void AdjustBrightness(int levelDelta)
     {
         _brightnessLevel = Math.Clamp(_brightnessLevel + levelDelta, 0, BrightnessOsd.MaxLevel);
+        _contrastLevel = BrightnessOsd.MaxLevel;
         UpdateOsds();
         ApplyBrightnessToHardware();
+        ApplyContrastToHardware();
     }
 
     private void UpdateOsds()
