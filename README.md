@@ -22,21 +22,6 @@ F3 / F4 키 하나로 모니터 밝기(그리고 필요하면 대비, 화면 끄
 - 노트북 내장 디스플레이는 대부분 DDC/CI를 지원하지 않으므로 외장 모니터 전용입니다.
 - 카메라 자동 밝기 조절을 쓰려면 웹캠이 연결되어 있어야 하며, Windows 개인정보 설정에서 데스크톱 앱의 카메라 접근이 허용되어 있어야 합니다.
 
-## 빌드 및 실행
-
-```powershell
-dotnet build -c Release
-dotnet run -c Release
-```
-
-## 배포용 단일 실행 파일 만들기
-
-```powershell
-dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o publish
-```
-
-`publish\ScreenBright.exe` 파일이 생성됩니다. 실행하려면 대상 PC에 .NET 8 런타임이 설치되어 있어야 합니다.
-완전히 독립 실행 파일(런타임 불필요)이 필요하면 `--self-contained true` 옵션을 사용하세요 (파일 크기가 커집니다).
 
 ## 자동 시작 등록 (선택 사항)
 
