@@ -335,21 +335,48 @@ internal sealed class TrayApplicationContext : ApplicationContext
         return false;
     }
 
+    // GetPhysicalMonitors() does a DDC/CI (I2C) round trip per monitor, which can take tens to
+    // hundreds of ms. Callers may run on the low-level keyboard hook thread, where the OS
+    // requires the hook proc to return quickly, so the enumeration itself runs on a background
+    // thread and only the resulting state update is marshalled back to the UI thread.
+    private bool _monitorRescanInProgress;
+
     private void RefreshMonitorsQuiet()
     {
-        int previousCount = _monitors.Count;
+        if (_monitorRescanInProgress)
+            return;
 
-        _controller.ReleaseMonitors(_monitors);
-        _monitors = _controller.GetPhysicalMonitors();
+        _monitorRescanInProgress = true;
+        var previousMonitors = _monitors;
 
-        if (_monitors.Count == 0)
-            return; // still nothing to find; stay quiet and let the watchdog try again next tick
+        Task.Run(() => _controller.GetPhysicalMonitors()).ContinueWith(task =>
+        {
+            _monitorRescanInProgress = false;
 
-        _brightnessLevel = ReadInitialLevel(_monitors);
-        _contrastActive = false;
+            if (task.IsFaulted || task.Result.Count == 0)
+                return; // still nothing to find; stay quiet and let the watchdog try again next tick
 
-        if (previousCount == 0)
-            _trayIcon.ShowBalloonTip(2000, "ScreenBright", $"모니터 {_monitors.Count}개를 다시 찾았습니다.", ToolTipIcon.Info);
+            var newMonitors = task.Result;
+            bool sameMonitors = previousMonitors.Count == newMonitors.Count
+                && previousMonitors.Select(m => m.Handle).SequenceEqual(newMonitors.Select(m => m.Handle));
+
+            if (sameMonitors)
+            {
+                // Nothing actually changed (e.g. this rescan raced the watchdog); release the
+                // freshly-opened duplicate handles instead of the ones still in use and leave
+                // in-progress brightness/contrast state untouched.
+                _controller.ReleaseMonitors(newMonitors);
+                return;
+            }
+
+            _controller.ReleaseMonitors(previousMonitors);
+            _monitors = newMonitors;
+            _brightnessLevel = ReadInitialLevel(_monitors);
+            _contrastActive = false;
+
+            if (previousMonitors.Count == 0)
+                _trayIcon.ShowBalloonTip(2000, "ScreenBright", $"모니터 {_monitors.Count}개를 다시 찾았습니다.", ToolTipIcon.Info);
+        }, TaskScheduler.FromCurrentSynchronizationContext());
     }
 
     private void OnDisplaySettingsChanged(object? sender, EventArgs e) => RecreateOsdWindows();
