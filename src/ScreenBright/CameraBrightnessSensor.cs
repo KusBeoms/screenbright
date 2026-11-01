@@ -1,3 +1,4 @@
+using System.Windows.Threading;
 using OpenCvSharp;
 
 namespace ScreenBright;
@@ -11,7 +12,7 @@ internal sealed class CameraBrightnessSensor : IDisposable
 {
     private const int SampleIntervalMs = 2000;
 
-    private readonly System.Windows.Forms.Timer _timer;
+    private readonly DispatcherTimer _timer;
     private VideoCapture? _capture;
     private bool _running;
 
@@ -20,7 +21,7 @@ internal sealed class CameraBrightnessSensor : IDisposable
 
     public CameraBrightnessSensor()
     {
-        _timer = new System.Windows.Forms.Timer { Interval = SampleIntervalMs };
+        _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(SampleIntervalMs) };
         _timer.Tick += (_, _) => SampleOnce();
     }
 
@@ -95,6 +96,5 @@ internal sealed class CameraBrightnessSensor : IDisposable
     public void Dispose()
     {
         Stop();
-        _timer.Dispose();
     }
 }

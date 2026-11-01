@@ -1,27 +1,30 @@
 <Project Sdk="Microsoft.NET.Sdk">
-
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
-    <AssemblyName>ScreenBright</AssemblyName>
     <RootNamespace>ScreenBright</RootNamespace>
-    <ApplicationHighDpiMode>SystemAware</ApplicationHighDpiMode>
-    <InvariantGlobalization>true</InvariantGlobalization>
-    <Version>1.1.7</Version>
-    <ApplicationIcon>icon.ico</ApplicationIcon>
+    <StartupObject>ScreenBright.Program</StartupObject>
+    <NoWarn>$(NoWarn);WFAC010</NoWarn>
+    <ApplicationIcon>Assets\icon.ico</ApplicationIcon>
   </PropertyGroup>
-
   <ItemGroup>
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+    <Using Include="System.IO" />
+    <Resource Include="Assets\icon.ico" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ScreenBright.Core\ScreenBright.Core.csproj" />
+    <ProjectReference Include="..\ScreenBright.Mcp\ScreenBright.Mcp.csproj" />
     <PackageReference Include="OpenCvSharp4.Windows" Version="4.10.0.20241108" />
   </ItemGroup>
 
   <!-- Stamps the real wall-clock build time into a generated source file. Deterministic builds
-       replace the PE header timestamp with a content hash, so reading assembly metadata isn't
-       reliable for this; embedding it as a string constant at build time is. -->
-  <Target Name="GenerateBuildInfo" BeforeTargets="BeforeBuild">
+       replace the PE header timestamp with a content hash, so reading assembly metadata is not
+       reliable for this; embedding it as a string constant at build time is.
+       Hooked on CoreCompile (not BeforeBuild) so the WPF wpftmp compile pass sees it too. -->
+  <Target Name="GenerateBuildInfo" BeforeTargets="CoreCompile">
     <PropertyGroup>
       <BuildInfoFile>$(IntermediateOutputPath)BuildInfo.g.cs</BuildInfoFile>
       <BuildTimeStamp>$([System.DateTime]::Now.ToString("yyMMddHHmm"))</BuildTimeStamp>
@@ -39,5 +42,4 @@
       <Compile Include="$(BuildInfoFile)" />
     </ItemGroup>
   </Target>
-
 </Project>

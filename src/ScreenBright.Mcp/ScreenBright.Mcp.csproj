@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- MCP server library, hosted by ScreenBright.exe in mcp mode. -->
+  <PropertyGroup>
+    <RootNamespace>ScreenBright.Mcp</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ScreenBright.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ScreenBright.Core\ScreenBright.Core.csproj" />
+  </ItemGroup>
+</Project>

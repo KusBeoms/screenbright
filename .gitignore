@@ -4,3 +4,4 @@ publish/
 .omc
 CLAUDE.md
 RELEASE.md
+dist/
