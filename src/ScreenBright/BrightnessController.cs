@@ -15,8 +15,6 @@ namespace ScreenBright;
 /// </summary>
 internal sealed class BrightnessController : IDisposable
 {
-    private const int VkF3 = 0x72;
-    private const int VkF4 = 0x73;
     private const int ContrastFloorHoldMs = 200;
     private const int MonitorWatchdogIntervalMs = 10_000;
     private const int StartupRetryIntervalMs = 1500;
@@ -87,11 +85,7 @@ internal sealed class BrightnessController : IDisposable
 
         try
         {
-            _hotkeyManager = new AcceleratingHotkeyManager(new (int VirtualKey, Action<int> OnRepeat, Action OnReleased)[]
-            {
-                (VkF3, step => HandleDecrease(step), OnKeyReleased),
-                (VkF4, step => HandleIncrease(step), OnKeyReleased),
-            });
+            _hotkeyManager = new AcceleratingHotkeyManager(settings.Hotkeys, HandleDecrease, HandleIncrease, OnKeyReleased);
         }
         catch (InvalidOperationException ex)
         {
@@ -112,6 +106,8 @@ internal sealed class BrightnessController : IDisposable
     /// <summary>Applies what the settings window changed (the contrast ceiling is read live; auto mode is switched here).</summary>
     public void ApplySettings()
     {
+        if (_hotkeyManager != null) _hotkeyManager.Hotkeys = _settings.Hotkeys;
+        _tray.Text = _tray.DefaultText;
         if (_settings.AutoBrightness)
             EnableAutoBrightness(showNotice: false);
         else
@@ -465,7 +461,7 @@ internal sealed class BrightnessController : IDisposable
             StopAutoBrightnessByUser();
 
         if (_monitorsAsleep)
-            WakeMonitors("F4 key");
+            WakeMonitors($"{_settings.Hotkeys.Increase} key");
 
         if (_contrastActive)
         {
@@ -712,10 +708,10 @@ internal sealed class BrightnessController : IDisposable
 
     private void TriggerMonitorStandby()
     {
-        Log.Info("standby requested by F3 hold");
+        Log.Info($"standby requested by {_settings.Hotkeys.Decrease} hold");
         _monitorsAsleep = true;
         var monitorsSnapshot = _monitors;
-        _tray.Notify("모니터를 절전 모드로 전환합니다. 다시 켜려면 F4를 누르거나 트레이 메뉴의 '화면 켜기'를 사용하세요.", ms: 4000);
+        _tray.Notify($"모니터를 절전 모드로 전환합니다. 다시 켜려면 {_settings.Hotkeys.Increase} 키를 누르거나 트레이 메뉴의 '화면 켜기'를 사용하세요.", ms: 4000);
 
         _ = Task.Run(() =>
         {

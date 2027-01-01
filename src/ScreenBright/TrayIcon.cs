@@ -51,7 +51,7 @@ internal sealed class TrayIcon : IDisposable
         _ = PromoteAsync();
     }
 
-    public static string DefaultText => $"ScreenBright v{BuildInfo.Version} (F3 어둡게 / F4 밝게)";
+    public string DefaultText => $"ScreenBright v{BuildInfo.Version} ({_settings.Hotkeys.Decrease} 어둡게 / {_settings.Hotkeys.Increase} 밝게)";
 
     public string Text
     {

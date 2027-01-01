@@ -12,6 +12,8 @@ public sealed class ScreenBrightSettings
     /// <summary>The slider's top contrast step maps to this percentage of the monitor's real contrast.</summary>
     public int ContrastCeilingPercent { get; set; } = 70;
 
+    public BrightnessHotkeys Hotkeys { get; set; } = new();
+
     /// <summary>Camera-based automatic brightness, restored at start.</summary>
     public bool AutoBrightness { get; set; }
 
@@ -48,6 +50,7 @@ public sealed class ScreenBrightSettings
             {
                 var loaded = JsonSerializer.Deserialize<ScreenBrightSettings>(File.ReadAllText(path), JsonOptions) ?? new();
                 loaded.ContrastCeilingPercent = Math.Clamp(loaded.ContrastCeilingPercent, MinContrastCeiling, MaxContrastCeiling);
+                if (loaded.Hotkeys?.IsValid() != true) loaded.Hotkeys = new();
                 return loaded;
             }
             var s = new ScreenBrightSettings();

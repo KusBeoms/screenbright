@@ -38,6 +38,30 @@ public sealed class SettingsTests : IDisposable
     }
 
     [Fact]
+    public void Hotkeys_round_trip()
+    {
+        var path = PathIn("settings.json");
+        var keys = new BrightnessHotkeys("F1", "F24", "Scroll Lock");
+        new ScreenBrightSettings { Hotkeys = keys }.Save(path);
+        Assert.Equal(keys, ScreenBrightSettings.Load(path).Hotkeys);
+    }
+
+    [Theory]
+    [InlineData("F3", "F3", "None")]
+    [InlineData("F3", "F4", "F4")]
+    [InlineData("F0", "F4", "None")]
+    [InlineData("F3", "F25", "None")]
+    [InlineData("F3", "F4", "Unknown")]
+    public void Invalid_hotkeys_reset_only_the_shortcuts(string down, string up, string fn)
+    {
+        var path = PathIn("settings.json");
+        new ScreenBrightSettings { Hotkeys = new(down, up, fn), Theme = "dark" }.Save(path);
+        var settings = ScreenBrightSettings.Load(path);
+        Assert.Equal(new BrightnessHotkeys(), settings.Hotkeys);
+        Assert.Equal("dark", settings.Theme);
+    }
+
+    [Fact]
     public void Out_of_range_contrast_ceiling_is_clamped()
     {
         Directory.CreateDirectory(_dir);

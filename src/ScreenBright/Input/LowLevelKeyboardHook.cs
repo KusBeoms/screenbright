@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Windows.Threading;
 using ScreenBright.Core;
+using Route = ScreenBright.Core.BrightnessKeyState.Route;
 
 namespace ScreenBright;
 
@@ -25,7 +26,7 @@ internal sealed class LowLevelKeyboardHook : IDisposable
     private const int LLKHF_INJECTED = 0x10;
     private const uint ReinstallIntervalMs = 5000;
 
-    public delegate void KeyStateChanged(int vkCode, bool isDown);
+    public delegate void KeyStateChanged(Route route, bool isDown);
 
     private delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
 
@@ -73,8 +74,8 @@ internal sealed class LowLevelKeyboardHook : IDisposable
     private static extern uint GetCurrentThreadId();
 
     private readonly LowLevelKeyboardProc _proc;
-    private readonly HashSet<int> _watchedKeys;
-    private readonly HashSet<int> _keysDown = new(); // touched only on the hook thread
+    private readonly BrightnessKeyState _keys;
+    public BrightnessHotkeys Hotkeys { set => _keys.Hotkeys = value; }
     private readonly Dispatcher _dispatcher;
     private readonly Thread _thread;
     private readonly IntPtr _module;
@@ -85,9 +86,9 @@ internal sealed class LowLevelKeyboardHook : IDisposable
     /// <summary>Raised on the thread that created the hook (the UI thread).</summary>
     public event KeyStateChanged? KeyChanged;
 
-    public LowLevelKeyboardHook(IEnumerable<int> watchedVirtualKeyCodes)
+    public LowLevelKeyboardHook(BrightnessHotkeys hotkeys)
     {
-        _watchedKeys = new HashSet<int>(watchedVirtualKeyCodes);
+        _keys = new BrightnessKeyState(hotkeys);
         _proc = HookCallback;
         _dispatcher = Dispatcher.CurrentDispatcher;
         _module = GetModuleHandle(null);
@@ -157,27 +158,15 @@ internal sealed class LowLevelKeyboardHook : IDisposable
             int msg = wParam.ToInt32();
             int vkCode = Marshal.ReadInt32(lParam);
 
-            // Many laptops send the Fn-combo variant of an F-key with the "extended key" flag
-            // set (the same bit used to distinguish e.g. right Ctrl / numpad Enter). When that
-            // bit is set for a watched key, treat it as "Fn held" and let it fall through to
-            // whatever the OS/keyboard driver would normally do with it, instead of intercepting it.
-            int flags = Marshal.ReadInt32(lParam, 8);
-            bool isExtended = (flags & LLKHF_EXTENDED) != 0;
-
-            if (_watchedKeys.Contains(vkCode) && !isExtended)
+            if (msg is WM_KEYDOWN or WM_SYSKEYDOWN or WM_KEYUP or WM_SYSKEYUP)
             {
-                if (msg is WM_KEYDOWN or WM_SYSKEYDOWN)
+                bool down = msg is WM_KEYDOWN or WM_SYSKEYDOWN;
+                int flags = Marshal.ReadInt32(lParam, 8);
+                var route = _keys.Handle(vkCode, down, (flags & LLKHF_EXTENDED) != 0);
+                if (route != Route.PassThrough)
                 {
-                    if (_keysDown.Add(vkCode))
-                        Raise(vkCode, true, flags, lParam);
-
-                    return (IntPtr)1;
-                }
-
-                if (msg is WM_KEYUP or WM_SYSKEYUP)
-                {
-                    _keysDown.Remove(vkCode);
-                    Raise(vkCode, false, flags, lParam);
+                    if (route != Route.Swallow)
+                        Raise(route, vkCode, down, flags, lParam);
                     return (IntPtr)1;
                 }
             }
@@ -187,14 +176,14 @@ internal sealed class LowLevelKeyboardHook : IDisposable
     }
 
     // Everything slow (the log file, brightness work, OSD) happens on the UI thread; the hook proc only queues it.
-    private void Raise(int vkCode, bool isDown, int flags, IntPtr lParam)
+    private void Raise(Route route, int vkCode, bool isDown, int flags, IntPtr lParam)
     {
         int scan = Marshal.ReadInt32(lParam, 4);
         long extra = Marshal.ReadIntPtr(lParam, 16).ToInt64();
         _dispatcher.BeginInvoke(() =>
         {
             LogKey(vkCode, isDown ? "down" : "up", scan, flags, extra);
-            KeyChanged?.Invoke(vkCode, isDown);
+            KeyChanged?.Invoke(route, isDown);
         });
     }
 

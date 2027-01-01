@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Windows.Threading;
 using ScreenBright.Core;
+using Route = ScreenBright.Core.BrightnessKeyState.Route;
 
 namespace ScreenBright;
 
@@ -30,20 +31,20 @@ internal sealed class AcceleratingHotkeyManager : IDisposable
     }
 
     private readonly LowLevelKeyboardHook _hook;
-    private readonly Dictionary<int, KeyState> _keys = new();
+    private readonly Dictionary<Route, KeyState> _keys = new();
+    public BrightnessHotkeys Hotkeys { set => _hook.Hotkeys = value; }
 
-    public AcceleratingHotkeyManager(IEnumerable<(int VirtualKey, Action<int> OnRepeat, Action OnReleased)> bindings)
+    public AcceleratingHotkeyManager(BrightnessHotkeys hotkeys, Action<int> decrease, Action<int> increase, Action released)
     {
-        foreach (var binding in bindings)
-            _keys[binding.VirtualKey] = new KeyState(binding.OnRepeat, binding.OnReleased);
-
-        _hook = new LowLevelKeyboardHook(_keys.Keys);
+        _keys[Route.Decrease] = new KeyState(decrease, released);
+        _keys[Route.Increase] = new KeyState(increase, released);
+        _hook = new LowLevelKeyboardHook(hotkeys);
         _hook.KeyChanged += OnKeyChanged;
     }
 
-    private void OnKeyChanged(int vkCode, bool isDown)
+    private void OnKeyChanged(Route route, bool isDown)
     {
-        if (!_keys.TryGetValue(vkCode, out var state))
+        if (!_keys.TryGetValue(route, out var state))
             return;
 
         if (isDown)

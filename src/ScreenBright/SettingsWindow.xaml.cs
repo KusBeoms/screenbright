@@ -33,6 +33,18 @@ public partial class SettingsWindow : Window
         LaunchAtStartup.IsChecked = settings.LaunchAtStartup;
         AutoUpdate.IsChecked = settings.AutoUpdate;
         AutoBrightness.IsChecked = settings.AutoBrightness;
+        DecreaseKey.ItemsSource = IncreaseKey.ItemsSource = BrightnessHotkeys.FunctionKeys.Keys;
+        FnKey.ItemsSource = BrightnessHotkeys.FnKeys.Keys.ToDictionary(key => key, key => key switch
+        {
+            "None" => "사용 안 함",
+            "Menu" => "메뉴 키",
+            "Right Shift" => "오른쪽 Shift",
+            "Right Ctrl" => "오른쪽 Ctrl",
+            _ => key,
+        });
+        DecreaseKey.SelectedItem = settings.Hotkeys.Decrease;
+        IncreaseKey.SelectedItem = settings.Hotkeys.Increase;
+        FnKey.SelectedValue = settings.Hotkeys.Fn;
         // A hand-edited value between the steps selects the nearest one.
         var nearest = Ceilings().MinBy(r => Math.Abs(int.Parse((string)r.Tag) - settings.ContrastCeilingPercent));
         if (nearest is not null) nearest.IsChecked = true;
@@ -43,7 +55,17 @@ public partial class SettingsWindow : Window
 
     private void Save_Click(object sender, RoutedEventArgs e)
     {
+        var hotkeys = new BrightnessHotkeys((string)DecreaseKey.SelectedItem, (string)IncreaseKey.SelectedItem,
+            (string)FnKey.SelectedValue);
+        if (!hotkeys.IsValid())
+        {
+            MessageBox.Show(this, "어둡게, 밝게, 대체 Fn 키는 서로 다른 키로 지정해 주세요.", "ScreenBright",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
         var s = _settings;
+        s.Hotkeys = hotkeys;
         s.Theme = ThemeDark.IsChecked == true ? "dark" : ThemeLight.IsChecked == true ? "light" : "system";
         s.LaunchAtStartup = LaunchAtStartup.IsChecked == true;
         s.AutoUpdate = AutoUpdate.IsChecked == true;

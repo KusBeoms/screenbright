@@ -83,7 +83,7 @@ public sealed class McpServer(DdcMonitorController ddc, McpServer.Options option
             static JsonObject Monitor() => Prop("integer", "Monitor index from list_monitors (1 = leftmost). Omit for all monitors.");
             tools.Add(Tool("set_brightness", "Set the brightness in percent (0-100) on one or all monitors.",
                 new JsonObject { ["percent"] = Prop("integer", "0-100."), ["monitor"] = Monitor() }, ["percent"], readOnly: false));
-            tools.Add(Tool("set_contrast", "Set the contrast in percent (0-100) of the monitor's own contrast range on one or all monitors. The tray app keeps contrast at its configured ceiling (default 70%) whenever F3/F4 adjusts brightness.",
+            tools.Add(Tool("set_contrast", "Set the contrast in percent (0-100) of the monitor's own contrast range on one or all monitors. The tray app keeps contrast at its configured ceiling (default 70%) whenever a brightness hotkey is used.",
                 new JsonObject { ["percent"] = Prop("integer", "0-100."), ["monitor"] = Monitor() }, ["percent"], readOnly: false));
             tools.Add(Tool("monitor_power", "Turn monitors off (DDC/CI standby) or back on. A screen that was turned off may need `on` to come back.",
                 new JsonObject
